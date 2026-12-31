@@ -1,0 +1,137 @@
+name: APK Flutter
+
+on:
+  workflow_dispatch:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ekstrak source otomatis
+        run: |
+          shopt -s nullglob
+          # source ada di repo; kalau ada zip yang diupload, zip itu yang di-build
+          dir=.
+          zips=(*.zip)
+          if [ ${#zips[@]} -gt 0 ]; then
+            [ ${#zips[@]} -eq 1 ] || { echo "::error::Sisakan satu file zip saja di repo"; exit 1; }
+            mkdir _ekstrak
+            unzip -q "${zips[0]}" -d _ekstrak
+            dir=_ekstrak
+          fi
+          skrip=$(find "$dir" -path '*/flutter/tool/siapkan.py' -print -quit)
+          [ -n "$skrip" ] || { echo "::error::Folder flutter/ tidak ditemukan. Upload obrol-flutter.zip"; exit 1; }
+          echo "SRC=$(realpath "$(dirname "$skrip")/../..")" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.35.7
+          cache: true
+
+      # Kunci debug dibuat otomatis dan disimpan di cache supaya sama di tiap build
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v1
+
+      - name: Buat kunci debug kalau belum ada
+        run: |
+          [ -f ~/.android/debug.keystore ] || { mkdir -p ~/.android; keytool -genkeypair -keystore ~/.android/debug.keystore \
+            -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"; }
+
+      - name: Siapkan proyek Android
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          cd "$SRC/flutter"
+          flutter create --platforms=android --org app.obrol --project-name obrol .
+          rm -rf test
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+          elif [ -f "$SRC/google-services.json" ]; then
+            cp "$SRC/google-services.json" android/app/
+          elif [ -f "$GITHUB_WORKSPACE/google-services.json" ]; then
+            cp "$GITHUB_WORKSPACE/google-services.json" android/app/
+          else
+            echo "::warning::Tidak ada google-services.json: APK dibuat TANPA notifikasi push."
+          fi
+          python3 tool/siapkan.py
+          python3 ../native/pasang_ikon.py
+          mkdir -p android/app/src/main/assets/public/vendor
+          curl -fsSL https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js -o android/app/src/main/assets/public/vendor/peerjs.min.js
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-flutter-3.35.7-${{ github.run_id }}
+          restore-keys: gradle-flutter-3.35.7-
+
+      # Maven Central kadang membalas 429: pakai cermin Google lebih dulu
+      - name: Cermin Maven
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/cermin.gradle <<'GRADLE'
+          def cermin = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          def alihkan = { repo ->
+              if (repo instanceof MavenArtifactRepository && repo.url.toString().contains('repo.maven.apache.org')) repo.url = cermin
+          }
+          beforeSettings { settings ->
+              settings.pluginManagement.repositories {
+                  maven { url = cermin }
+                  google()
+                  gradlePluginPortal()
+              }
+              settings.dependencyResolutionManagement.repositories.configureEach(alihkan)
+          }
+          allprojects {
+              buildscript.repositories.configureEach(alihkan)
+              repositories.configureEach(alihkan)
+          }
+          GRADLE
+
+      - name: Build APK
+        shell: bash
+        run: |
+          cd "$SRC/flutter"
+          log="$RUNNER_TEMP/build.log"
+          flutter pub get 2>&1 | tee "$log"
+          # semua error Dart sekaligus, supaya tidak ketahuan satu per satu
+          flutter analyze --no-fatal-infos --no-fatal-warnings 2>&1 | tee -a "$log" || true
+          for coba in 1 2 3; do
+            flutter build apk --release --build-number=$(( ${{ github.run_number }} + ${{ vars.VERSION_BASE || 0 }} )) 2>&1 | tee "$RUNNER_TEMP/coba.log" && ok=1 || ok=
+            cat "$RUNNER_TEMP/coba.log" >> "$log"
+            [ -z "$ok" ] || break
+            # diulang hanya kalau gagal unduh; error kode tidak akan sembuh sendiri
+            grep -qE "429|Could not (GET|HEAD|download)|Connection (reset|timed out)" "$RUNNER_TEMP/coba.log" && [ $coba -lt 3 ] || exit 1
+            echo "::warning::Unduhan gagal, coba lagi dalam $((coba * 60)) detik"
+            sleep $((coba * 60))
+          done
+          cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/obrol.apk"
+
+      - name: Simpan log kalau gagal
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: log-build
+          path: ${{ runner.temp }}/build.log
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: obrol-apk
+          path: ${{ runner.temp }}/obrol.apk
