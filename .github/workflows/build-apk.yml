@@ -46,6 +46,14 @@ jobs:
           path: ~/.android/debug.keystore
           key: debug-keystore-v1
 
+      - name: Pasang kunci tanda tangan tetap
+        env:
+          KUNCI_APK: ${{ secrets.KUNCI_APK }}
+        run: |
+          [ -n "$KUNCI_APK" ] || { echo "::error::Secret KUNCI_APK belum diisi"; exit 1; }
+          mkdir -p ~/.android
+          echo "$KUNCI_APK" | base64 -d > ~/.android/debug.keystore
+
       - name: Buat kunci debug kalau belum ada
         run: |
           [ -f ~/.android/debug.keystore ] || { mkdir -p ~/.android; keytool -genkeypair -keystore ~/.android/debug.keystore \
