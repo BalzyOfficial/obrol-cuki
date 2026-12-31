@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1017887867105",
+    "project_id": "balzy-26b12",
+    "storage_bucket": "balzy-26b12.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1017887867105:android:508ce18ae11c6f8620f7a0",
+        "android_client_info": {
+          "package_name": "app.obrol.chat"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBZdchuiuJUyRsfBQ_WroO-3wliAhih-Nw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
