@@ -121,7 +121,7 @@ jobs:
           # semua error Dart sekaligus, supaya tidak ketahuan satu per satu
           flutter analyze --no-fatal-infos --no-fatal-warnings 2>&1 | tee -a "$log" || true
           for coba in 1 2 3; do
-            flutter build apk --release --build-number=$(( ${{ github.run_number }} + ${{ vars.VERSION_BASE || 0 }} )) 2>&1 | tee "$RUNNER_TEMP/coba.log" && ok=1 || ok=
+            flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64 --build-number=$(( ${{ github.run_number }} + ${{ vars.VERSION_BASE || 0 }} )) 2>&1 | tee "$RUNNER_TEMP/coba.log" && ok=1 || ok=
             cat "$RUNNER_TEMP/coba.log" >> "$log"
             [ -z "$ok" ] || break
             # diulang hanya kalau gagal unduh; error kode tidak akan sembuh sendiri
@@ -129,7 +129,9 @@ jobs:
             echo "::warning::Unduhan gagal, coba lagi dalam $((coba * 60)) detik"
             sleep $((coba * 60))
           done
-          cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/obrol.apk"
+          mkdir -p "$RUNNER_TEMP/apk"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$RUNNER_TEMP/apk/obrol-64bit.apk"
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "$RUNNER_TEMP/apk/obrol-32bit.apk"
 
       - name: Simpan log kalau gagal
         if: failure()
@@ -142,4 +144,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: obrol-apk
-          path: ${{ runner.temp }}/obrol.apk
+          path: ${{ runner.temp }}/apk/
